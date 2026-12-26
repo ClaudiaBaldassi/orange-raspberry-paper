@@ -1,0 +1,1943 @@
+---
+title: "R code for 'Color variation in a biparental population of yellow and orange raspberries correlates with anthocyanin concentrations'"
+author: "Claudia Baldassi"
+date: "2026-12-26"
+output: word_document
+---
+
+This Rmd file contains the scripts of the data analysis conducted for the manuscript 'Color variation in a biparental population of yellow and orange raspberries correlates with anthocyanin concentrations'.
+
+```{r, include=FALSE}
+#HOUSEKEEPING CODE
+library(tidyverse)
+library(dplyr)
+library(ggpubr)
+library(ggpmisc)
+library(agricolae)
+library(multcomp)
+library(emmeans)
+library(GGally)
+```
+
+
+**0. Load and polish datasets**
+
+```{r, include=FALSE}
+# color data wrangling
+
+# load data fresh fruit color ---------------------------------------------------------------------------------#
+color.fresh.fruit <- read.delim("~/UBC/Students/Anthony-and-Antoine/PROJECT-ORANGE-RASPBERRIES/ALL_DATA/color-fresh-fruit.txt")
+#View(color.fresh.fruit)
+
+# drop first rep of genotype ID 19 (1908.41), line 55, because clearly an outlier
+color.fresh.fruit_2 <- color.fresh.fruit[-c(55),]
+#View(color.fresh.fruit_2)
+
+# calculate a/b and summarize data
+df_color_fresh <- color.fresh.fruit_2 %>% 
+  mutate(ab = a/b) %>%
+  group_by(year, genoytpe.ID, genotype.name) %>%
+  summarize(L_fresh = mean(L), a_fresh = mean(a), b_fresh = mean(b), ab_fresh = mean(ab), hue_fresh = mean(hue), C_fresh = mean(Chroma),             L_sd_fresh = sd(L), a_sd_fresh = sd(a), b_sd_fresh = sd(b), ab_sd_fresh = sd(ab), hue_sd_fresh = sd(hue), C_sd_fresh = sd(Chroma),
+            L_rsd_fresh = sd(L)/mean(L)*100, a_rsd_fresh = sd(a)/mean(a)*100, b_rsd_fresh = sd(b)/mean(b)*100, 
+            ab_rsd_fresh = sd(ab)/mean(ab)*100, hue_rsd_fresh = sd(hue)/mean(hue), C_rsd_fresh = sd(Chroma)/mean(Chroma)*100)
+#View(df_color_fresh)
+
+# round data set to 2 decimals
+round_df <- function(x, digits) {
+    # round all numeric variables
+    # x: data frame 
+    # digits: number of digits to round
+    numeric_columns <- sapply(x, class) == 'numeric'
+    x[numeric_columns] <-  round(x[numeric_columns], digits)
+    x
+}
+
+df_color_fresh <- round_df(df_color_fresh, 2)
+#View(df_color_fresh)
+
+# drop extra samples (including genot. ID 57, 1908.217 from 2024, line 102) and rename without A or B suffix
+# NOTE: For genotype ID 10 used pic 10B. For all others having A and B, used A (2024-07-15).
+df_color_fresh_clean <- df_color_fresh[-c(53, 56, 63, 70, 77, 79, 84, 102, 106, 109), ] 
+df_color_fresh_clean$genoytpe.ID <- gsub("[A-Za-z]$", "", df_color_fresh_clean$genoytpe.ID)
+
+# rename genotype ID column correctly ...
+names(df_color_fresh_clean)[names(df_color_fresh_clean)=="genoytpe.ID"] <- "genotype.ID"
+
+# keep only columns with averages
+df_color_clean <- df_color_fresh_clean[,-c(10:21)]
+#View(df_merge_color_clean)
+
+# summarize dataset to obtain the min, max, avg of the SD values
+df_color_fresh_clean_SD_summary <- df_color_fresh_clean %>% 
+  group_by(year) %>%
+  summarize(mean_sd_L = mean(L_sd_fresh), max_sd_L = max(L_sd_fresh), min_sd_L = min(L_sd_fresh), #L_col
+            mean_sd_a = mean(a_sd_fresh), max_sd_a = max(a_sd_fresh), min_sd_a = min(a_sd_fresh), #a_col
+            mean_sd_b = mean(b_sd_fresh), max_sd_b = max(b_sd_fresh), min_sd_b = min(b_sd_fresh), #b_col
+            mean_sd_ab = mean(ab_sd_fresh), max_sd_ab = max(ab_sd_fresh), min_sd_ab = min(ab_sd_fresh), #ab_col
+            mean_sd_h = mean(hue_sd_fresh), max_sd_h = max(hue_sd_fresh), min_sd_h = min(hue_sd_fresh), #h_col
+            mean_sd_C = mean(C_sd_fresh), max_sd_C = max(C_sd_fresh), min_sd_C = min(C_sd_fresh)) #C_col
+#View(df_color_fresh_clean_SD_summary)
+
+# summarize dataset to obtain the min, max, avg of the RSD values
+df_color_fresh_clean_RSD_summary <- df_color_fresh_clean %>% 
+  group_by(year) %>%
+  summarize(mean_rsd_L = mean(L_rsd_fresh), max_rsd_L = max(L_rsd_fresh), min_rsd_L = min(L_rsd_fresh), #L_col
+            mean_rsd_a = mean(a_rsd_fresh), max_rsd_a = max(a_rsd_fresh), min_rsd_a = min(a_rsd_fresh), #a_col
+            mean_rsd_b = mean(b_rsd_fresh), max_rsd_b = max(b_rsd_fresh), min_rsd_b = min(b_rsd_fresh), #b_col
+            mean_rsd_ab = mean(ab_rsd_fresh), max_rsd_ab = max(ab_rsd_fresh), min_rsd_ab = min(ab_rsd_fresh), #ab_col
+            mean_rsd_h = mean(hue_rsd_fresh), max_rsd_h = max(hue_rsd_fresh), min_rsd_h = min(hue_rsd_fresh), #h_col
+            mean_rsd_C = mean(C_rsd_fresh), max_rsd_C = max(C_rsd_fresh), min_rsd_C = min(C_rsd_fresh)) #C_col
+#View(df_color_fresh_clean_RSD_summary)
+```
+
+
+```{r, echo=FALSE}
+# fruit quality data wrangling
+
+# load dataset pH, TA, SSC ------------------------------------------------------------------------------------#
+pH.TA.SSC <- read.delim("~/UBC/Students/Anthony-and-Antoine/PROJECT-ORANGE-RASPBERRIES/ALL_DATA/pH-TA-SSC.txt")
+#View(pH.TA.SSC)
+
+pH.TA.SSC_2 <- pH.TA.SSC %>% 
+  group_by(harvest.season, genotype.ID, genotype.name) %>%
+  summarize(SSC_avg = mean(SSC), pHi_avg = mean(pHi), TA_avg = mean(TA..g.100.g.))
+#View(pH.TA.SSC_2)
+
+# round to 2 decimals
+pH.TA.SSC_2 <- round_df(pH.TA.SSC_2, 2)
+#View(pH.TA.SSC_2)
+
+# Genotype ID 54, 1908.214 (2023): not enough puree to measure pH, TA, but SSC recorded
+# replace values of TA and pH for genotype ID 54 with NA
+pH.TA.SSC_2[41, "pHi_avg"] <- NA  # set row 41, in column_name, to NA
+pH.TA.SSC_2[41, "TA_avg"] <- NA
+
+# rename 'harvest.season' with 'year'
+pH.TA.SSC_clean <- pH.TA.SSC_2 
+names(pH.TA.SSC_clean)[names(pH.TA.SSC_clean)=="harvest.season"] <- "year"
+#View(pH.TA.SSC_clean)
+
+# load dataset totant, totphen --------------------------------------------------------------------------------#
+totant_totphen <- read.delim("~/UBC/Students/Anthony-and-Antoine/PROJECT-ORANGE-RASPBERRIES/ALL_DATA/totant_totphen.txt")
+#View(totant_totphen)
+
+# drop sample measured twice (genotype ID 19, 1908.41) and salmonberries
+totant_totphen_2 <- totant_totphen[-c(19, 106:111),]
+
+
+# summarize data
+totant_totphen_2 <- totant_totphen_2 %>% 
+  group_by(harvest.season, genotype.ID, genotype.name) %>%
+  summarize(totant_pHdiff = mean(totant_pHdiff.mg.100.g.FW), 
+            totant_raw = mean(totant_raw.mg.100g.FW), 
+            totphen = mean(totphen.mg.100g.FW))
+#View(totant_totphen_2)
+
+# round to 2 decimals 
+totant_totphen_2 <- round_df(totant_totphen_2, 2)
+#View(totant_totphen_2)
+
+# rename 'harvest.season' with 'year'
+totant_totphen_clean <- totant_totphen_2
+names(totant_totphen_clean)[names(totant_totphen_clean)=="harvest.season"] <- "year"
+#View(totant_totphen_clean)
+```
+
+
+```{r, echo=FALSE}
+# load dataset anthocyanin profiling
+anthoc_profiling <- read.delim("~/UBC/Students/Anthony-and-Antoine/PROJECT-ORANGE-RASPBERRIES/ALL_DATA/anthoc_profiling.txt")
+#View(anthoc_profiling)
+
+# substitute ND and < LOQ with NA
+# Create a copy first
+anthoc_profiling_2 <- anthoc_profiling
+# Replace 'ND' and '<LOQ' with NA in the copy
+anthoc_profiling_2[anthoc_profiling_2 == "ND" | anthoc_profiling_2 == "< LOQ"] <- NA
+#View(anthoc_profiling_2)
+
+# IMPORTANT !!!!
+# note 2026-12-14
+# one < LOQ left out (ID 32, 2023, C3GLU_status) because of an extra space in front of < !!!! Fix it
+anthoc_profiling_2[32, "C3GLU_status"] <- NA  # set row 32, in column_name, to NA
+
+anthoc_profiling_clean <- anthoc_profiling_2[, -c(7,10:12)]
+```
+
+
+```{r, echo=FALSE}
+# load dataset carotenoid profiling
+carotenoid.profiling <- read.delim("~/UBC/Students/Anthony-and-Antoine/PROJECT-ORANGE-RASPBERRIES/ALL_DATA/carotenoid-profiling.txt")
+#View(carotenoid.profiling)
+
+# drop cols of sample no., notes, water loss columns
+carot_profiling_clean <- carotenoid.profiling[-c(22, 45, 51), -c(2,18,19)]
+```
+
+
+```{r, echo=FALSE}
+# combine all datasets: df_merge_color_clean, totant_totphen_clean, pH.TA.SSC_clean, carotenoids
+# create list of datasets
+df_list <- list(df_color_clean, totant_totphen_clean, pH.TA.SSC_clean, anthoc_profiling_clean, carot_profiling_clean)
+
+# INNER JOIN
+# note: this approach DROPS rows that are NOT shared across all datasets... (inner join, all = FALSE, which is the default)
+#df_merge_all_inner_join <- Reduce(function(x, y) merge(x, y, by = c("year", "genotype.ID", "genotype.name")), df_list)
+#View(df_merge_all_inner_join)
+
+# OUTER JOIN
+# note: this approach KEEPS rows that are not shared across all datasets (outer join, all = TRUE)
+df_merge_all_outer_join <- Reduce(function(x, y) merge(x, y, by = c("year", "genotype.ID", "genotype.name"), all = TRUE), df_list)
+
+# check no. of rows
+#nrow(df_merge_all) 
+# 101
+#nrow(df_merge_all_outer_join)
+# 102
+
+# check for mismatches
+#keys <- c("year", "genotype.ID", "genotype.name")
+# rows in the df_merge_all_outer_join data that are missing from the df_merge_all data
+#anti_join(df_merge_all_outer_join, df_merge_all_inner_join, by = keys)
+
+# returns
+#year genotype.ID genotype.name L_fresh a_fresh b_fresh ab_fresh hue_fresh C_fresh totant_pHdiff totant_raw totphen
+#1 2023          54      1908.214   66.77   14.62   47.43     0.31     72.86   49.64         -0.32       6.05   18.59
+#  SSC_avg pHi_avg TA_avg color.group C3S_status C3GAL_status C3GLU_status C3R_status TotAnt C3_2G_GLU_status
+#1      11      NA     NA        <NA>       <NA>         <NA>         <NA>       <NA>   <NA>             <NA>
+#  Violaxanthine Lutein Canthaxanthine Zeaxanthine Lycopene bCarotene TotCar_abs Peak.1 Peak.2 Peak.3 Peak.4 Peak.5
+#1            NA     NA             NA          NA       NA        NA         NA     NA     NA     NA     NA     NA
+#  TotCar_rel VIO LUT CAN ZEA LYC BCAR TOTCAR_ABS
+#1         NA  NA  NA  NA  NA  NA   NA         NA
+
+## NOTE: the genotype dropped in the inner join (genotype ID 54, 1908.214) didn't have enough puree to measure pH, TA, and has no pigment data. It does have SSC and totphen. 
+## It's OK to leave out. 
+## CORRECTION: it's NOT OK to leave out for the color classification! 
+## USE THE OUTER JOIN DATASET!
+
+#df_merge_all <- df_merge_all_inner_join
+df_merge_all <- df_merge_all_outer_join
+
+# add color group value for genotype 54, 2023
+df_merge_all[41, "color.group"] <- "LO"
+
+# convert variables to factor
+df_merge_all$year <- as.factor(df_merge_all$year)
+df_merge_all$genotype.ID <- as.factor(df_merge_all$genotype.ID)
+df_merge_all$genotype.name <- as.factor(df_merge_all$genotype.name)
+df_merge_all$color.group <- as.factor(df_merge_all$color.group)
+
+# convert anthoc profiling data to numeric
+df_merge_all$C3S_status <- as.numeric(df_merge_all$C3S_status)
+df_merge_all$C3GAL_status <- as.numeric(df_merge_all$C3GAL_status)
+df_merge_all$C3GLU_status <- as.numeric(df_merge_all$C3GLU_status)
+df_merge_all$C3R_status <- as.numeric(df_merge_all$C3R_status)
+df_merge_all$C3_2G_GLU_status <- as.numeric(df_merge_all$C3_2G_GLU_status)
+df_merge_all$TotAnt <- as.numeric(df_merge_all$TotAnt)
+```
+
+
+**Boxplots to check for outliers in anthocyanins**
+
+```{r, echo=FALSE}
+C3S_bp <- ggplot(df_merge_all, aes(x = year, y = C3S_status)) +
+  geom_boxplot() +
+  labs(x = "Year", y = "C3S") +
+  theme_light()
+C3S_bp
+
+C3GAL_bp <- ggplot(df_merge_all, aes(x = year, y = C3GAL_status)) +
+  geom_boxplot() +
+  labs(x = "Year", y = "C3GAL") +
+  theme_light()
+C3GAL_bp
+
+C3GLU_bp <- ggplot(df_merge_all, aes(x = year, y = C3GLU_status)) +
+  geom_boxplot() +
+  labs(x = "Year", y = "C3GLU") +
+  theme_light()
+C3GLU_bp
+
+C3R_bp <- ggplot(df_merge_all, aes(x = year, y = C3R_status)) +
+  geom_boxplot() +
+  labs(x = "Year", y = "C3R") +
+  theme_light()
+C3R_bp
+
+TotAnt_bp <- ggplot(df_merge_all, aes(x = year, y = TotAnt)) +
+  geom_boxplot() +
+  labs(x = "Year", y = "TotAnt") +
+  theme_light()
+TotAnt_bp
+
+C3_2G_GLU_bp <- ggplot(df_merge_all, aes(x = year, y = C3_2G_GLU_status)) +
+  geom_boxplot() +
+  labs(x = "Year", y = "C3_2G_GLU") +
+  theme_light()
+C3_2G_GLU_bp
+
+ANTHOCYANINS_BP <- ggarrange(C3S_bp, C3GAL_bp, C3GLU_bp, C3R_bp, TotAnt_bp, C3_2G_GLU_bp)
+ANTHOCYANINS_BP
+```
+
+
+**Boxplots to check for outliers in carotenoids**
+
+```{r, echo=FALSE}
+VIO_bp <- ggplot(df_merge_all, aes(x = year, y = VIO)) +
+  geom_boxplot() +
+  labs(x = "Year", y = "VIO") +
+  theme_light()
+VIO_bp
+
+LUT_bp <- ggplot(df_merge_all, aes(x = year, y = LUT)) +
+  geom_boxplot() +
+  labs(x = "Year", y = "LUT") +
+  theme_light()
+LUT_bp
+
+CAN_bp <- ggplot(df_merge_all, aes(x = year, y = CAN)) +
+  geom_boxplot() +
+  labs(x = "Year", y = "CAN") +
+  theme_light()
+CAN_bp
+
+ZEA_bp <- ggplot(df_merge_all, aes(x = year, y = ZEA)) +
+  geom_boxplot() +
+  labs(x = "Year", y = "ZEA") +
+  theme_light()
+ZEA_bp
+
+LYC_bp <- ggplot(df_merge_all, aes(x = year, y = LYC)) +
+  geom_boxplot() +
+  labs(x = "Year", y = "LYC") +
+  theme_light()
+LYC_bp
+
+BCAR_bp <- ggplot(df_merge_all, aes(x = year, y = BCAR)) +
+  geom_boxplot() +
+  labs(x = "Year", y = "BCAR") +
+  theme_light()
+BCAR_bp
+
+TOTCAR_ABS_bp <- ggplot(df_merge_all, aes(x = year, y = TOTCAR_ABS)) +
+  geom_boxplot() +
+  labs(x = "Year", y = "TOTCAR_ABS") +
+  theme_light()
+TOTCAR_ABS_bp
+
+Peak.1_bp <- ggplot(df_merge_all, aes(x = year, y = Peak.1)) +
+  geom_boxplot() +
+  labs(x = "Year", y = "Peak.1") +
+  theme_light()
+Peak.1_bp
+
+Peak.2_bp <- ggplot(df_merge_all, aes(x = year, y = Peak.2)) +
+  geom_boxplot() +
+  labs(x = "Year", y = "Peak.2") +
+  theme_light()
+Peak.2_bp
+
+Peak.3_bp <- ggplot(df_merge_all, aes(x = year, y = Peak.3)) +
+  geom_boxplot() +
+  labs(x = "Year", y = "Peak.3") +
+  theme_light()
+Peak.3_bp
+
+Peak.4_bp <- ggplot(df_merge_all, aes(x = year, y = Peak.4)) +
+  geom_boxplot() +
+  labs(x = "Year", y = "Peak.4") +
+  theme_light()
+Peak.4_bp
+
+Peak.5_bp <- ggplot(df_merge_all, aes(x = year, y = Peak.5)) +
+  geom_boxplot() +
+  labs(x = "Year", y = "Peak.5") +
+  theme_light()
+Peak.5_bp
+
+TotCar_rel_bp <- ggplot(df_merge_all, aes(x = year, y = TotCar_rel)) +
+  geom_boxplot() +
+  labs(x = "Year", y = "TotCar_rel") +
+  theme_light()
+TotCar_rel_bp
+
+CAROTENOIDS_BP <- ggarrange(VIO_bp, LUT_bp, CAN_bp, ZEA_bp, LYC_bp, BCAR_bp, TOTCAR_ABS_bp, 
+                            Peak.1_bp, Peak.2_bp, Peak.3_bp, Peak.4_bp, Peak.5_bp, TotCar_rel_bp)
+CAROTENOIDS_BP
+```
+
+
+**1. Orange categories definition**
+
+
+**1.1. Empirical approach**
+
+```{r, echo=FALSE}
+# load dataset
+selected_genotypes_for_color_categories <- read.delim("~/UBC/Students/Anthony-and-Antoine/PROJECT-ORANGE-RASPBERRIES/pics_v2/selected_genotypes_for_color_categories.txt")
+View(selected_genotypes_for_color_categories)
+
+selected.genotypes <- selected_genotypes_for_color_categories
+
+mypal <- c("#BA4300FF", "#FFD6B1FF", "#F68D00FF", "#F4D166FF")## order of colors has to go alphabetically (DO,LO,MO,Y)
+                                                              ## even if the legend items are reordered (DO,MO,LO, Y)
+
+mytheme_violinp <-  theme(axis.line = element_line(color = "black", linetype = "solid"), #linewidth = 1, 
+                          axis.ticks = element_line(color = "black"),
+                          axis.title.x = element_text(size = 18, colour = "black"), #, face = "bold"
+                          axis.title.y = element_text(size = 18, colour = "black"), #, face = "bold"
+                          axis.text.x = element_text(size = 14, colour = "black"), #, face = "bold"
+                          axis.text.y = element_text(size = 14, colour = "black"), # , face = "bold"
+                          legend.position = "none",
+                          plot.title = element_text(size = 18)) #, hjust = 0.5
+
+# YEAR 2023 ---------------------------------------------------------------------------------------------------#
+
+#L
+v1 <- selected.genotypes %>%
+  filter(year == 2023) %>%
+  ggplot() +
+  aes(y = L, x = ColorScore, color = ColorScore) +
+  geom_violin(fill=NA, linewidth=1) +
+  geom_boxplot(width=0.1) +
+  stat_summary(fun=mean, geom="point", shape=23, size=2)+  
+  xlab("Color score") +
+  ylab("L*") +
+  theme_light()+
+  labs(title = "A", color = "ColorScore")+
+  scale_x_discrete(name ="Color score", limits=c("DO","MO", "LO", "Y"))+
+  scale_color_discrete(breaks=c("DO","MO","LO", "Y"), type = mypal) + mytheme_violinp
+v1
+
+#a
+v2 <- selected.genotypes %>%
+  filter(year == 2023) %>%
+  ggplot() +
+  aes(y = a, x = ColorScore, color = ColorScore) +
+  geom_violin(fill=NA, linewidth=1) +
+  geom_boxplot(width=0.1) +
+  stat_summary(fun=mean, geom="point", shape=23, size=2)+  
+  xlab("Color score") +
+  ylab("a*") +
+  theme_light()+
+  labs(title = "B", color = "ColorScore")+
+  scale_x_discrete(name ="Color score", limits=c("DO","MO", "LO", "Y"))+
+  scale_color_discrete(breaks=c("DO","MO","LO", "Y"), type = mypal) + mytheme_violinp
+v2
+
+#b
+v3 <- selected.genotypes %>%
+  filter(year == 2023) %>%
+  ggplot() +
+  aes(y = b, x = ColorScore, color = ColorScore) +
+  geom_violin(fill=NA, linewidth=1) +
+  geom_boxplot(width=0.1) +
+  stat_summary(fun=mean, geom="point", shape=23, size=2)+  
+  xlab("Color score") +
+  ylab("b*") +
+  theme_light()+
+  labs(title = "C", color = "ColorScore")+
+  scale_x_discrete(name ="Color score", limits=c("DO","MO", "LO", "Y"))+
+  scale_color_discrete(breaks=c("DO","MO","LO", "Y"), type = mypal) + mytheme_violinp
+v3
+
+#a/b
+v4 <- selected.genotypes %>%
+  filter(year == 2023) %>%
+  ggplot() +
+  aes(y = a.b, x = ColorScore, color = ColorScore) +
+  geom_violin(fill=NA, linewidth=1) +
+  geom_boxplot(width=0.1) +
+  stat_summary(fun=mean, geom="point", shape=23, size=2)+  
+  xlab("Color score") +
+  ylab("a*/b*") +
+  theme_light()+
+  labs(title = "D", color = "ColorScore")+
+  scale_x_discrete(name ="Color score", limits=c("DO","MO", "LO", "Y"))+
+  scale_color_discrete(breaks=c("DO","MO","LO", "Y"), type = mypal) + mytheme_violinp
+v4
+
+#hue
+v5 <- selected.genotypes %>%
+  filter(year == 2023) %>%
+  ggplot() +
+  aes(y = hue, x = ColorScore, color = ColorScore) +
+  geom_violin(fill=NA, linewidth=1) +
+  geom_boxplot(width=0.1) +
+  stat_summary(fun=mean, geom="point", shape=23, size=2)+  
+  xlab("Color score") +
+  ylab("hue") +
+  theme_light()+
+  labs(title = "E", color = "ColorScore")+
+  scale_x_discrete(name ="Color score", limits=c("DO","MO", "LO", "Y"))+
+  scale_color_discrete(breaks=c("DO","MO","LO", "Y"), type = mypal) + mytheme_violinp
+v5
+
+#chroma
+v6 <- selected.genotypes %>%
+  filter(year == 2023) %>%
+  ggplot() +
+  aes(y = Chroma, x = ColorScore, color = ColorScore) +
+  geom_violin(fill=NA, linewidth=1) +
+  geom_boxplot(width=0.1) +
+  stat_summary(fun=mean, geom="point", shape=23, size=2)+  
+  xlab("Color score") +
+  ylab("Chroma") +
+  theme_light()+
+  labs(title = "F", color = "ColorScore")+
+  scale_x_discrete(name ="Color score", limits=c("DO","MO", "LO", "Y"))+
+  scale_color_discrete(breaks=c("DO","MO","LO", "Y"), type = mypal) + mytheme_violinp
+v6
+
+# add legend
+v_legend <- selected.genotypes %>%
+  filter(year == 2023) %>%
+  ggplot() +
+  aes(y = Chroma, x = ColorScore, color = ColorScore) +
+  geom_violin(fill=NA, linewidth=1) +
+  geom_boxplot(width=0.1) +
+  stat_summary(fun=mean, geom="point", shape=23, size=2)+
+  xlab("Color score") +
+  ylab("Chroma") +
+  theme_light()+
+  labs(color = "Color score")+ #### This is wrong in the Tomato Analyzer paper script! 
+                               #### Wrote 'RedScore' (script) but the plot shows 'Red score'
+  ggtitle("A")+
+  scale_x_discrete(name ="Color score", limits=c("DO","MO", "LO", "Y"))+
+  scale_color_discrete(breaks=c("DO","MO","LO", "Y"), type = mypal) + #https://www.statology.org/change-legend-title-ggplot2/
+  theme(plot.title = element_text(size = 8, hjust = 0.5), #https://stackoverflow.com/questions/43220862/how-can-i-move-the-legend-position-with-grid-arrange
+        legend.position = "right", #### IMPROVE LEGEND #https://ggplot2.tidyverse.org/reference/theme.html
+        legend.title = element_text(size = 14, color = "black"),
+        legend.text = element_text(size = 14, color = "black")) 
+v_legend
+
+# function to isolate the legend
+get_legend<-function(myggplot){
+  tmp <- ggplot_gtable(ggplot_build(myggplot))
+  leg <- which(sapply(tmp$grobs, function(x) x$name) == "guide-box")
+  legend <- tmp$grobs[[leg]]
+  return(legend)
+}
+legend <- get_legend(v_legend)
+
+# compile plots and legend
+library(ggpubr)
+vp_comp_2023 <- ggarrange(v1,v2,v3,v4,v5,v6, #legend
+                          #labels = c("A", "B", "C", "D", "E", "F", "G"),
+                          #font.label = list(size = 20, color = "black"),
+                          common.legend = TRUE, legend = "right",
+                          legend.grob = legend,
+                          ncol = 3, nrow = 2)
+vp_comp_2023
+
+ggsave("color-scores_2023.jpeg", width = 10.00, height = 6.00, units = "in", dpi = 600)
+
+# YEAR 2024 ---------------------------------------------------------------------------------------------------#
+
+#L
+v1_2024 <- selected.genotypes %>%
+  filter(year == 2024) %>%
+  ggplot() +
+  aes(y = L, x = ColorScore, color = ColorScore) +
+  geom_violin(fill=NA, linewidth=1) +
+  geom_boxplot(width=0.1) +
+  stat_summary(fun=mean, geom="point", shape=23, size=2)+  
+  xlab("Color score") +
+  ylab("L*") +
+  theme_light()+
+  labs(title = "A", color = "ColorScore")+
+  scale_x_discrete(name ="Color score", limits=c("DO","MO", "LO", "Y"))+
+  scale_color_discrete(breaks=c("DO","MO","LO", "Y"), type = mypal) + mytheme_violinp
+v1_2024
+
+#a
+v2_2024 <- selected.genotypes %>%
+  filter(year == 2024) %>%
+  ggplot() +
+  aes(y = a, x = ColorScore, color = ColorScore) +
+  geom_violin(fill=NA, linewidth=1) +
+  geom_boxplot(width=0.1) +
+  stat_summary(fun=mean, geom="point", shape=23, size=2)+  
+  xlab("Color score") +
+  ylab("a*") +
+  theme_light()+
+  labs(title = "B", color = "ColorScore")+
+  scale_x_discrete(name ="Color score", limits=c("DO","MO", "LO", "Y"))+
+  scale_color_discrete(breaks=c("DO","MO","LO", "Y"), type = mypal) + mytheme_violinp
+v2_2024
+
+#b
+v3_2024 <- selected.genotypes %>%
+  filter(year == 2024) %>%
+  ggplot() +
+  aes(y = b, x = ColorScore, color = ColorScore) +
+  geom_violin(fill=NA, linewidth=1) +
+  geom_boxplot(width=0.1) +
+  stat_summary(fun=mean, geom="point", shape=23, size=2)+  
+  xlab("Color score") +
+  ylab("b*") +
+  theme_light()+
+  labs(title = "C", color = "ColorScore")+
+  scale_x_discrete(name ="Color score", limits=c("DO","MO", "LO", "Y"))+
+  scale_color_discrete(breaks=c("DO","MO","LO", "Y"), type = mypal) + mytheme_violinp
+v3_2024
+
+#a/b
+v4_2024 <- selected.genotypes %>%
+  filter(year == 2024) %>%
+  ggplot() +
+  aes(y = a.b, x = ColorScore, color = ColorScore) +
+  geom_violin(fill=NA, linewidth=1) +
+  geom_boxplot(width=0.1) +
+  stat_summary(fun=mean, geom="point", shape=23, size=2)+  
+  xlab("Color score") +
+  ylab("a*/b*") +
+  theme_light()+
+  labs(title = "D", color = "ColorScore")+
+  scale_x_discrete(name ="Color score", limits=c("DO","MO", "LO", "Y"))+
+  scale_color_discrete(breaks=c("DO","MO","LO", "Y"), type = mypal) + mytheme_violinp
+v4_2024
+
+#hue
+v5_2024 <- selected.genotypes %>%
+  filter(year == 2024) %>%
+  ggplot() +
+  aes(y = hue, x = ColorScore, color = ColorScore) +
+  geom_violin(fill=NA, linewidth=1) +
+  geom_boxplot(width=0.1) +
+  stat_summary(fun=mean, geom="point", shape=23, size=2)+  
+  xlab("Color score") +
+  ylab("hue") +
+  theme_light()+
+  labs(title = "E", color = "ColorScore")+
+  scale_x_discrete(name ="Color score", limits=c("DO","MO", "LO", "Y"))+
+  scale_color_discrete(breaks=c("DO","MO","LO", "Y"), type = mypal) + mytheme_violinp
+v5_2024
+
+#chroma
+v6_2024 <- selected.genotypes %>%
+  filter(year == 2024) %>%
+  ggplot() +
+  aes(y = Chroma, x = ColorScore, color = ColorScore) +
+  geom_violin(fill=NA, linewidth=1) +
+  geom_boxplot(width=0.1) +
+  stat_summary(fun=mean, geom="point", shape=23, size=2)+  
+  xlab("Color score") +
+  ylab("Chroma") +
+  theme_light()+
+  labs(title = "F", color = "ColorScore")+
+  scale_x_discrete(name ="Color score", limits=c("DO","MO", "LO", "Y"))+
+  scale_color_discrete(breaks=c("DO","MO","LO", "Y"), type = mypal) + mytheme_violinp
+v6_2024
+
+# add legend
+# note: use same as above
+
+# compile plots and legend
+vp_comp_2024 <- ggarrange(v1_2024,v2_2024,v3_2024,v4_2024,v5_2024,v6_2024, #legend
+                          #labels = c("A", "B", "C", "D", "E", "F", "G"),
+                          #font.label = list(size = 20, color = "black"),
+                          common.legend = TRUE, legend = "right",
+                          legend.grob = legend,
+                          ncol = 3, nrow = 2)
+vp_comp_2024
+
+ggsave("color-scores_2024.jpeg", width = 10.00, height = 6.00, units = "in", dpi = 600)
+```
+
+
+**1.2. Theoretical approach - PCA**
+
+```{r, echo=FALSE}
+# PCA
+
+#https://rpkgs.datanovia.com/factoextra/
+library(factoextra)
+library(FactoMineR)
+
+# PCA 2023 ------------------------------------------------------------------------------------------------------------#
+df_PCA_2023 <- df_merge_all %>% filter(year == 2023)
+
+# create matrix for PCA
+mat_PCA_2023 <- df_PCA_2023[,-c(1:3,16)]
+#mat_PCA_2023 <- df_PCA_2023[,-c(1:3,22,24)] #, 10:17
+rownames(mat_PCA_2023) <- df_PCA_2023[,2]
+
+################################################# USE THIS!!!!! 
+# PCA 2023 only fresh fruit color 
+res.pca.fresh.2023 <- PCA(mat_PCA_2023[,1:6], graph=TRUE, scale=TRUE)
+res.hcpc.fresh.2023 <- HCPC(res.pca.fresh.2023, nb.clust=-1) #gives four clusters!
+#res.hcpc.fresh.2023 <- HCPC(res.pca.fresh.2023, nb.clust=-1, max=4)
+
+# extract clusters and add to data from ddply
+mycluster <- res.hcpc.fresh.2023$data.clust$clust 
+df_PCA_2023$cluster <- mycluster
+df_PCA_2023$cluster <- as.factor(df_PCA_2023$cluster)
+
+# recode clusters for plotting
+df_PCA_2023_color_categories <- df_PCA_2023
+
+df_PCA_2023_color_categories$cluster <- factor(df_PCA_2023_color_categories$cluster,
+                     levels = c(1, 2, 3, 4),
+                     labels = c("DO", "MO", "LO", "Y"))
+
+mypal <- c("#BA4300FF", "#F68D00FF", "#FFD6B1FF", "#F4D166FF")
+
+library(ggrepel)
+
+ind_plot_2023 <- fviz_pca_ind(res.pca.fresh.2023, 
+                col.ind = df_PCA_2023_color_categories$cluster, 
+                palette = mypal,
+                #addEllipses = TRUE,
+                #labelsize = 5, # change label size, source: https://stackoverflow.com/questions/50411988/how-to-set-the-font-size-of-data-label-in-fviz-pca-var-of-factoextra
+                geom.ind = "point",
+                #geom.ind = "text",
+                #geom.ind = c("point", "text"),
+                pointsize=3,
+                title = "A",
+                legend.title = "Color\ncategory",
+                show_labels = TRUE)+
+                theme_light() +
+                theme(
+                  #Panel features
+                  panel.border = element_rect(color = "black", fill = NA),
+                  panel.background = element_rect(fill = 'white', colour = 'white'),
+                  #Axes features
+                  axis.line = element_line(color = "black", linetype = "solid"),
+                  axis.title.x = element_text(size = 18, colour = "black"), 
+                  axis.title.y = element_text(size = 18, colour = "black"), 
+                  axis.text.x = element_text(size = 14, colour = "black"), 
+                  axis.text.y = element_text(size = 14, colour = "black"),
+                  #Title features
+                  plot.title = element_text(size = 20, colour = "black"), # size = 18
+                  # Legend features
+                  legend.key.size = unit(0.6, 'cm'),    #change legend key size 
+                  legend.title = element_text(size=14), #change legend title font size
+                  legend.text = element_text(size=14))+
+                  geom_text_repel(aes(label = rownames(res.pca.fresh.2023$ind$coord)),
+                    color = "black",  # label color
+                    show.legend = FALSE)  # suppress label legend
+ind_plot_2023
+# IMPORTANT NOTE
+# when saving the stacked plot, the BC 14-53-1 label in plot A overlaps the x axis line
+# FIX:
+
+# change position of BC 14-53-1 label
+ind_plot_2023 <- fviz_pca_ind(res.pca.fresh.2023, 
+                col.ind = df_PCA_2023_color_categories$cluster, 
+                palette = mypal,
+                #addEllipses = TRUE,
+                #labelsize = 5, # change label size, source: https://stackoverflow.com/questions/50411988/how-to-set-the-font-size-of-data-label-in-fviz-pca-var-of-factoextra
+                geom.ind = "point",
+                #geom.ind = "text",
+                #geom.ind = c("point", "text"),
+                pointsize=3,
+                title = "A",
+                legend.title = "Color\ncategory",
+                show_labels = TRUE)+
+                theme_light() +
+                theme(
+                  #Panel features
+                  panel.border = element_rect(color = "black", fill = NA),
+                  panel.background = element_rect(fill = 'white', colour = 'white'),
+                  #Axes features
+                  axis.line = element_line(color = "black", linetype = "solid"),
+                  axis.title.x = element_text(size = 18, colour = "black"), 
+                  axis.title.y = element_text(size = 18, colour = "black"), 
+                  axis.text.x = element_text(size = 14, colour = "black"), 
+                  axis.text.y = element_text(size = 14, colour = "black"),
+                  #Title features
+                  plot.title = element_text(size = 20, colour = "black"), # size = 18
+                  # Legend features
+                  legend.key.size = unit(0.6, 'cm'),    #change legend key size 
+                  legend.title = element_text(size=14), #change legend title font size
+                  legend.text = element_text(size=14))+
+                  # Data points label features
+                  geom_text_repel(
+                    aes(label = rownames(res.pca.fresh.2023$ind$coord)),
+                    color = "black",  # label color
+                    show.legend = FALSE,  # suppress label legend
+                    nudge_y = ifelse(rownames(res.pca.fresh.2023$ind$coord) == "BC 14-53-1", -0.2, 0))
+ind_plot_2023
+#################################################
+
+
+# PCA 2024 ------------------------------------------------------------------------------------------------------------#
+df_PCA_2024 <- df_merge_all %>% filter(year == 2024)
+
+# create matrix for PCA
+mat_PCA_2024 <- df_PCA_2024[,-c(1:3,16)]
+#mat_PCA_2024 <- df_PCA_2024[,-c(1:3,22,24)] #, 10:17
+rownames(mat_PCA_2024) <- df_PCA_2024[,2]
+#row.names(mat_PCA_2024) <- make.unique(as.character(df_PCA_2024$genotype.ID))
+
+################################################# USE THIS!!!!! 
+# PCA 2024 only fresh fruit color
+res.pca.fresh.2024 <- PCA(mat_PCA_2024[,1:6], graph=TRUE, scale=TRUE)
+res.hcpc.fresh.2024 <- HCPC(res.pca.fresh.2024, nb.clust=-1) #gives four clusters!
+#res.hcpc.fresh.2024 <- HCPC(res.pca.fresh.2024, nb.clust=-1, max=4)
+
+# extract clusters and add to data from ddply
+mycluster <- res.hcpc.fresh.2024$data.clust$clust 
+df_PCA_2024$cluster <- mycluster
+df_PCA_2024$cluster <- as.factor(df_PCA_2024$cluster)
+
+# recode clusters for plotting
+df_PCA_2024_color_categories <- df_PCA_2024
+
+df_PCA_2024_color_categories$cluster <- factor(df_PCA_2024_color_categories$cluster,
+                     levels = c(1, 2, 3, 4),
+                     labels = c("DO", "MO", "LO", "Y"))
+
+mypal <- c("#BA4300FF", "#F68D00FF", "#FFD6B1FF", "#F4D166FF")
+
+library(ggrepel)
+
+ind_plot_2024 <- fviz_pca_ind(res.pca.fresh.2024, 
+                col.ind = df_PCA_2024_color_categories$cluster, 
+                palette = mypal,
+                #addEllipses = TRUE,
+                #labelsize = 5, # change label size, source: https://stackoverflow.com/questions/50411988/how-to-set-the-font-size-of-data-label-in-fviz-pca-var-of-factoextra
+                geom.ind = "point",
+                #geom.ind = "text",
+                #geom.ind = c("point", "text"),
+                pointsize=3,
+                title = "B",
+                legend.title = "Color\ncategory",
+                show_labels = TRUE)+
+                theme_light() +
+                theme(
+                  # Panel features
+                  panel.border = element_rect(color = "black", fill = NA),
+                  panel.background = element_rect(fill = 'white', colour = 'white'),
+                  # Axes features
+                  axis.line = element_line(color = "black", linetype = "solid"),
+                  axis.title.x = element_text(size = 18, colour = "black"), 
+                  axis.title.y = element_text(size = 18, colour = "black"), 
+                  axis.text.x = element_text(size = 14, colour = "black"), 
+                  axis.text.y = element_text(size = 14, colour = "black"),
+                  # Title features
+                  plot.title = element_text(size = 20, colour = "black"), # size = 18
+                  # Legend features
+                  legend.key.size = unit(0.6, 'cm'),    #change legend key size 
+                  legend.title = element_text(size=14), #change legend title font size
+                  legend.text = element_text(size=14))+
+                  # Data points label features
+                  geom_text_repel(aes(label = rownames(res.pca.fresh.2024$ind$coord)),
+                    color = "black",  # label color
+                    show.legend = FALSE)  # suppress label legend
+ind_plot_2024
+#################################################
+
+# combine plots
+#PCA_comp <- ggarrange(ind_plot_2023, ind_plot_2024, 
+#                      ncol=1, nrow = 2)
+#PCA_comp
+
+# version with increased title (letter) size
+#PCA_comp_new <- ggarrange(ind_plot_2023, ind_plot_2024, 
+#                          ncol=1, nrow = 2)
+#PCA_comp_new
+
+# version with increased title (letter) size and BC 14-53-1 label fixed
+PCA_comp_new_new <- ggarrange(ind_plot_2023, ind_plot_2024, 
+                              ncol=1, nrow = 2)
+PCA_comp_new_new
+
+# save plots
+#ggsave("PCA_comp.png", width = 10.50, height = 8.00, units= "in", dpi = 600)
+#ggsave("PCA_comp_new.png", width = 10.50, height = 8.00, units= "in", dpi = 600)
+#ggsave("PCA_comp_new_new.png", width = 10.50, height = 8.00, units= "in", dpi = 600)
+```
+
+
+**2. Summary stats all data**
+
+```{r, echo=FALSE}
+# build custom function to compute rsd
+rsd <- function(x, na.rm = TRUE) {
+  sd(x)/mean(x)*100
+}
+
+# build custom function to compute standard error (se)
+se <- function(x, na.rm = TRUE) {
+  if (na.rm) x <- na.omit(x)
+  sd(x) / sqrt(length(x))
+}
+
+# compute summary stats (ignore NAs) v1 - STD and RSD
+#df_summary_stats_color_groups <- df_merge_all %>%  
+#  group_by(year, color.group) %>%
+#  summarise(across(where(is.numeric), .f = list(mean = mean, sd = sd, rsd = rsd), na.rm = TRUE))
+#View(df_summary_stats_color_groups)
+
+#write.csv(df_summary_stats_color_groups, file = "df_summary_stats_color_groups.csv")
+
+# compute summary stats (ignore NAs) v2 - SE
+df_summary_stats_color_groups <- df_merge_all %>%  
+  group_by(year, color.group) %>%
+  summarise(across(where(is.numeric), .f = list(mean = mean, se = se), na.rm = TRUE))
+#View(df_summary_stats_color_groups)
+
+# round dataframe to 2 decimals
+round_df <- function(x, digits) {
+  # round all numeric variables
+  # x: data frame 
+  # digits: number of digits to round
+  numeric_columns <- sapply(x, class) == 'numeric'
+  x[numeric_columns] <-  round(x[numeric_columns], digits)
+  x
+}
+df_summary_stats_color_groups <- round_df(df_summary_stats_color_groups, 2)
+View(df_summary_stats_color_groups)
+
+# produce also a df with 4 decimals for the carotenoids fresh weight ...
+df_summary_stats_color_groups_4decimals <- round_df(df_summary_stats_color_groups, 4)
+View(df_summary_stats_color_groups_4decimals)
+
+# export data to csv 
+#write.csv(df_summary_stats_color_groups, file = "descriptive-stats-by-color-groups-w-carotenoids_STD.ERROR.csv")
+#write.csv(df_summary_stats_color_groups_4decimals, file = "descriptive-stats-by-color-groups-w-carotenoids-4decimals_STD.ERROR.csv")
+```
+
+
+**3. ANOVA between quality parameters based on color categories**
+
+```{r, echo=FALSE}
+# use the same data subset used for PCA to work on the individual years
+df_PCA_2023 <- df_merge_all %>% filter(year == 2023)
+
+# L 2023
+# fit model
+L_fit <- lm(L_fresh ~ color.group, data = df_PCA_2023)
+plot(L_fit)
+# one-way ANOVA
+res.L <- aov(L_fresh ~ color.group, data = df_PCA_2023)
+summary(res.L)
+# post-hoc test HSD ## Tukey's HSD
+lm.emmGrid <- emmeans(res.L, pairwise ~ color.group) ## this works!
+cld(lm.emmGrid[[1]], reversed = TRUE, Letters = letters) ## this works!
+
+# a 2023
+# fit model
+a_fit <- lm(a_fresh ~ color.group, data = df_PCA_2023)
+plot(a_fit)
+# one-way ANOVA
+res.a <- aov(a_fresh ~ color.group, data = df_PCA_2023)
+summary(res.a)
+# post-hoc test HSD ## Tukey's HSD
+lm.emmGrid <- emmeans(res.a, pairwise ~ color.group)
+cld(lm.emmGrid[[1]], reversed = TRUE, Letters = letters)
+
+# b 2023
+# fit model
+b_fit <- lm(b_fresh ~ color.group, data = df_PCA_2023)
+plot(b_fit)
+# one-way ANOVA
+res.b <- aov(b_fresh ~ color.group, data = df_PCA_2023)
+summary(res.b)
+# post-hoc test HSD ## Tukey's HSD
+lm.emmGrid <- emmeans(res.b, pairwise ~ color.group)
+cld(lm.emmGrid[[1]], reversed = TRUE, Letters = letters)
+
+# a/b 2023
+# fit model
+ab_fit <- lm(ab_fresh ~ color.group, data = df_PCA_2023)
+plot(ab_fit)
+# one-way ANOVA
+res.ab <- aov(ab_fresh ~ color.group, data = df_PCA_2023)
+summary(res.ab)
+# post-hoc test HSD ## Tukey's HSD
+lm.emmGrid <- emmeans(res.ab, pairwise ~ color.group)
+cld(lm.emmGrid[[1]], reversed = TRUE, Letters = letters)
+
+# hue 2023
+# fit model
+hue_fit <- lm(hue_fresh ~ color.group, data = df_PCA_2023)
+plot(hue_fit)
+# one-way ANOVA
+res.hue <- aov(hue_fresh ~ color.group, data = df_PCA_2023)
+summary(res.hue)
+# post-hoc test HSD ## Tukey's HSD
+lm.emmGrid <- emmeans(res.ab, pairwise ~ color.group)
+cld(lm.emmGrid[[1]], reversed = TRUE, Letters = letters)
+
+# Chroma 2023
+# fit model
+Chroma_fit <- lm(C_fresh ~ color.group, data = df_PCA_2023)
+plot(Chroma_fit)
+# one-way ANOVA
+res.Chroma <- aov(C_fresh ~ color.group, data = df_PCA_2023)
+summary(res.Chroma)
+# post-hoc test HSD ## Tukey's HSD
+lm.emmGrid <- emmeans(res.Chroma, pairwise ~ color.group)
+cld(lm.emmGrid[[1]], reversed = TRUE, Letters = letters)
+
+# totant_pHdiff 2023
+# fit model
+#totant_pHdiff_fit <- lm(totant_pHdiff ~ color.group, data = df_PCA_2023)
+#plot(totant_pHdiff_fit)
+# one-way ANOVA
+#res.totant_phdiff <- aov(totant_pHdiff ~ color.group, data = df_PCA_2023)
+#summary(res.totant_phdiff)
+# post-hoc test HSD ## Tukey's HSD
+#lm.emmGrid <- emmeans(res.totant_phdiff, pairwise ~ color.group)
+#cld(lm.emmGrid[[1]], reversed = TRUE, Letters = letters)
+
+# totphen
+totphen <- lm(totphen ~ color.group, data = df_PCA_2023)
+plot(totphen)
+# one-way ANOVA
+res.totphen <- aov(totphen ~ color.group, data = df_PCA_2023)
+summary(res.totphen)
+# post-hoc test HSD ## Tukey's HSD
+lm.emmGrid <- emmeans(res.totphen, pairwise ~ color.group)
+cld(lm.emmGrid[[1]], reversed = TRUE, Letters = letters)
+
+# SSC 2023
+# fit model
+SSC_fit <- lm(SSC_avg ~ color.group, data = df_PCA_2023)
+plot(SSC_fit)
+# one-way ANOVA
+res.SSC <- aov(SSC_avg ~ color.group, data = df_PCA_2023)
+summary(res.SSC)
+# post-hoc test HSD ## Tukey's HSD
+lm.emmGrid <- emmeans(res.SSC, pairwise ~ color.group)
+cld(lm.emmGrid[[1]], reversed = TRUE, Letters = letters) ## Note: I get different letters here!!!!
+
+# pH
+# fit model
+pH_fit <- lm(pHi_avg ~ color.group, data = df_PCA_2023)
+plot(pH_fit)
+# one-way ANOVA
+res.pH <- aov(pHi_avg ~ color.group, data = df_PCA_2023)
+summary(res.pH)
+# post-hoc test HSD ## Tukey's HSD
+lm.emmGrid <- emmeans(res.pH, pairwise ~ color.group)
+cld(lm.emmGrid[[1]], reversed = TRUE, Letters = letters)
+
+# TA
+TA_fit <- lm(TA_avg ~ color.group, data = df_PCA_2023)
+plot(TA_fit)
+# one-way ANOVA
+res.TA <- aov(TA_avg ~ color.group, data = df_PCA_2023)
+summary(res.TA)
+# post-hoc test HSD ## Tukey's HSD
+lm.emmGrid <- emmeans(res.TA, pairwise ~ color.group)
+cld(lm.emmGrid[[1]], reversed = TRUE, Letters = letters)
+
+# YEAR 2024 ------------------------------------------------------------------------------------------#
+
+# use the same data subset used for PCA to work on the individual years
+df_PCA_2024 <- df_merge_all %>% filter(year == 2024)
+
+# L 2024
+# fit model
+L_fit <- lm(L_fresh ~ color.group, data = df_PCA_2024)
+plot(L_fit)
+# one-way ANOVA
+res.L <- aov(L_fresh ~ color.group, data = df_PCA_2024)
+summary(res.L)
+# post-hoc test HSD ## Tukey's HSD
+lm.emmGrid <- emmeans(res.L, pairwise ~ color.group) 
+cld(lm.emmGrid[[1]], reversed = TRUE, Letters = letters) 
+
+# a 2024
+# fit model
+a_fit <- lm(a_fresh ~ color.group, data = df_PCA_2024)
+plot(a_fit)
+# one-way ANOVA
+res.a <- aov(a_fresh ~ color.group, data = df_PCA_2024)
+summary(res.a)
+# post-hoc test HSD ## Tukey's HSD
+lm.emmGrid <- emmeans(res.a, pairwise ~ color.group)
+cld(lm.emmGrid[[1]], reversed = TRUE, Letters = letters)
+
+# b 2024
+# fit model
+b_fit <- lm(b_fresh ~ color.group, data = df_PCA_2024)
+plot(b_fit)
+# one-way ANOVA
+res.b <- aov(b_fresh ~ color.group, data = df_PCA_2024)
+summary(res.b)
+# post-hoc test HSD ## Tukey's HSD
+lm.emmGrid <- emmeans(res.b, pairwise ~ color.group)
+cld(lm.emmGrid[[1]], reversed = TRUE, Letters = letters)
+
+# a/b 2024
+# fit model
+ab_fit <- lm(ab_fresh ~ color.group, data = df_PCA_2024)
+plot(ab_fit)
+# one-way ANOVA
+res.ab <- aov(ab_fresh ~ color.group, data = df_PCA_2024)
+summary(res.ab)
+# post-hoc test HSD ## Tukey's HSD
+lm.emmGrid <- emmeans(res.ab, pairwise ~ color.group)
+cld(lm.emmGrid[[1]], reversed = TRUE, Letters = letters)
+
+# hue 2024
+# fit model
+hue_fit <- lm(hue_fresh ~ color.group, data = df_PCA_2024)
+plot(hue_fit)
+# one-way ANOVA
+res.hue <- aov(hue_fresh ~ color.group, data = df_PCA_2024)
+summary(res.hue)
+# post-hoc test HSD ## Tukey's HSD
+lm.emmGrid <- emmeans(res.ab, pairwise ~ color.group)
+cld(lm.emmGrid[[1]], reversed = TRUE, Letters = letters)
+
+# Chroma 2024
+# fit model
+Chroma_fit <- lm(C_fresh ~ color.group, data = df_PCA_2024)
+plot(Chroma_fit)
+# one-way ANOVA
+res.Chroma <- aov(C_fresh ~ color.group, data = df_PCA_2024)
+summary(res.Chroma)
+# post-hoc test HSD ## Tukey's HSD
+lm.emmGrid <- emmeans(res.Chroma, pairwise ~ color.group)
+cld(lm.emmGrid[[1]], reversed = TRUE, Letters = letters)
+
+# totant_pHdiff 2024
+# fit model
+#totant_pHdiff_fit <- lm(totant_pHdiff ~ color.group, data = df_PCA_2024)
+#plot(totant_pHdiff_fit)
+# one-way ANOVA
+#res.totant_phdiff <- aov(totant_pHdiff ~ color.group, data = df_PCA_2024)
+#summary(res.totant_phdiff)
+# post-hoc test HSD ## Tukey's HSD
+#lm.emmGrid <- emmeans(res.totant_phdiff, pairwise ~ color.group)
+#cld(lm.emmGrid[[1]], reversed = TRUE, Letters = letters)
+
+# totphen 2024
+totphen <- lm(totphen ~ color.group, data = df_PCA_2024)
+plot(totphen)
+# one-way ANOVA
+res.totphen <- aov(totphen ~ color.group, data = df_PCA_2024)
+summary(res.totphen)
+# post-hoc test HSD ## Tukey's HSD
+lm.emmGrid <- emmeans(res.totphen, pairwise ~ color.group)
+cld(lm.emmGrid[[1]], reversed = TRUE, Letters = letters)
+
+# SSC 2024
+# fit model
+SSC_fit <- lm(SSC_avg ~ color.group, data = df_PCA_2024)
+plot(SSC_fit)
+# one-way ANOVA
+res.SSC <- aov(SSC_avg ~ color.group, data = df_PCA_2024)
+summary(res.SSC)
+# post-hoc test HSD ## Tukey's HSD
+lm.emmGrid <- emmeans(res.SSC, pairwise ~ color.group)
+cld(lm.emmGrid[[1]], reversed = TRUE, Letters = letters)
+
+# pH 2024
+# fit model
+pH_fit <- lm(pHi_avg ~ color.group, data = df_PCA_2024)
+plot(pH_fit)
+# one-way ANOVA
+res.pH <- aov(pHi_avg ~ color.group, data = df_PCA_2024)
+summary(res.pH)
+# post-hoc test HSD ## Tukey's HSD
+lm.emmGrid <- emmeans(res.pH, pairwise ~ color.group)
+cld(lm.emmGrid[[1]], reversed = TRUE, Letters = letters)
+
+# TA 2024
+TA_fit <- lm(TA_avg ~ color.group, data = df_PCA_2024)
+plot(TA_fit)
+# one-way ANOVA
+res.TA <- aov(TA_avg ~ color.group, data = df_PCA_2024)
+summary(res.TA)
+# post-hoc test HSD ## Tukey's HSD
+lm.emmGrid <- emmeans(res.TA, pairwise ~ color.group)
+cld(lm.emmGrid[[1]], reversed = TRUE, Letters = letters)
+```
+
+
+**4. ANOVA between individual anthocyanins based on color categories**
+
+```{r, echo=FALSE}
+# C3S 2023
+C3S_fit <- lm(C3S_status ~ color.group, data = df_PCA_2023)
+plot(C3S_fit)
+# one-way ANOVA
+res.C3S <- aov(C3S_status ~ color.group, data = df_PCA_2023)
+summary(res.C3S)
+# post-hoc test HSD ## Tukey's HSD
+lm.emmGrid <- emmeans(res.C3S, pairwise ~ color.group)
+cld(lm.emmGrid[[1]], reversed = TRUE, Letters = letters)
+
+# C3GAL 2023
+# skipped >> no point to do, only a handful samples have it
+
+# C3GLU 2023
+C3GLU_fit <- lm(C3GLU_status ~ color.group, data = df_PCA_2023)
+plot(C3GLU_fit)
+# one-way ANOVA
+res.C3GLU <- aov(C3GLU_status ~ color.group, data = df_PCA_2023)
+summary(res.C3GLU)
+# post-hoc test HSD ## Tukey's HSD
+lm.emmGrid <- emmeans(res.C3GLU, pairwise ~ color.group)
+cld(lm.emmGrid[[1]], reversed = TRUE, Letters = letters)
+
+# C3R 2023
+C3R_fit <- lm(C3R_status ~ color.group, data = df_PCA_2023)
+plot(C3R_fit)
+# one-way ANOVA
+res.C3R <- aov(C3R_status ~ color.group, data = df_PCA_2023)
+summary(res.C3R)
+# post-hoc test HSD ## Tukey's HSD
+lm.emmGrid <- emmeans(res.C3R, pairwise ~ color.group)
+cld(lm.emmGrid[[1]], reversed = TRUE, Letters = letters)
+
+# C3_2G_GLU 2023
+C3_2G_GLU_fit <- lm(C3_2G_GLU_status ~ color.group, data = df_PCA_2023)
+plot(C3_2G_GLU_fit)
+# one-way ANOVA
+res.C3_2G_GLU <- aov(C3_2G_GLU_status ~ color.group, data = df_PCA_2023)
+summary(res.C3_2G_GLU)
+# post-hoc test HSD ## Tukey's HSD
+lm.emmGrid <- emmeans(res.C3_2G_GLU, pairwise ~ color.group)
+cld(lm.emmGrid[[1]], reversed = TRUE, Letters = letters)
+
+# TotAnt (HPLC) 2023
+# fit model
+TotAnt_fit <- lm(TotAnt ~ color.group, data = df_PCA_2023)
+plot(TotAnt_fit)
+# one-way ANOVA
+res.TotAnt <- aov(TotAnt ~ color.group, data = df_PCA_2023)
+summary(res.TotAnt)
+# post-hoc test HSD ## Tukey's HSD
+lm.emmGrid <- emmeans(res.TotAnt, pairwise ~ color.group)
+cld(lm.emmGrid[[1]], reversed = TRUE, Letters = letters)
+
+
+# YEAR 2024 ------------------------------------------------------------------------------------------#
+
+# C3S 2024 
+C3S_fit <- lm(C3S_status ~ color.group, data = df_PCA_2024)
+plot(C3S_fit)
+# one-way ANOVA
+res.C3S <- aov(C3S_status ~ color.group, data = df_PCA_2024)
+summary(res.C3S)
+# post-hoc test HSD ## Tukey's HSD
+lm.emmGrid <- emmeans(res.C3S, pairwise ~ color.group)
+cld(lm.emmGrid[[1]], reversed = TRUE, Letters = letters)
+
+# C3GAL 2024
+# skipped >> no point to do, only a handful sample have it
+
+# C3GLU 2024
+C3GLU_fit <- lm(C3GLU_status ~ color.group, data = df_PCA_2024)
+plot(C3GLU_fit)
+# one-way ANOVA
+res.C3GLU <- aov(C3GLU_status ~ color.group, data = df_PCA_2024)
+summary(res.C3GLU)
+# post-hoc test HSD ## Tukey's HSD
+lm.emmGrid <- emmeans(res.C3GLU, pairwise ~ color.group)
+cld(lm.emmGrid[[1]], reversed = TRUE, Letters = letters)
+
+# C3R 2024
+C3R_fit <- lm(C3R_status ~ color.group, data = df_PCA_2024)
+plot(C3R_fit)
+# one-way ANOVA
+res.C3R <- aov(C3R_status ~ color.group, data = df_PCA_2024)
+summary(res.C3R)
+# post-hoc test HSD ## Tukey's HSD
+lm.emmGrid <- emmeans(res.C3R, pairwise ~ color.group)
+cld(lm.emmGrid[[1]], reversed = TRUE, Letters = letters)
+
+# C3_2G_GLU 2024
+C3_2G_GLU_fit <- lm(C3_2G_GLU_status ~ color.group, data = df_PCA_2024)
+plot(C3_2G_GLU_fit)
+# one-way ANOVA
+res.C3_2G_GLU <- aov(C3_2G_GLU_status ~ color.group, data = df_PCA_2024)
+summary(res.C3_2G_GLU)
+# post-hoc test HSD ## Tukey's HSD
+lm.emmGrid <- emmeans(res.C3_2G_GLU, pairwise ~ color.group)
+cld(lm.emmGrid[[1]], reversed = TRUE, Letters = letters)
+
+# TotAnt (HPLC) 2024
+# fit model
+TotAnt_fit <- lm(TotAnt ~ color.group, data = df_PCA_2024)
+plot(TotAnt_fit)
+# one-way ANOVA
+res.TotAnt <- aov(TotAnt ~ color.group, data = df_PCA_2024)
+summary(res.TotAnt)
+# post-hoc test HSD ## Tukey's HSD
+lm.emmGrid <- emmeans(res.TotAnt, pairwise ~ color.group)
+cld(lm.emmGrid[[1]], reversed = TRUE, Letters = letters)
+```
+
+
+**4. ANOVA between individual carotenoids based on color categories**
+
+**Dry weight**
+
+```{r, echo=FALSE}
+############# 2023 DATA
+
+# Violaxanthin 2023
+Violaxanthine_fit <- lm(Violaxanthine ~ color.group, data = df_PCA_2023)
+plot(Violaxanthine_fit)
+# one-way ANOVA
+res.Violaxanthine <- aov(Violaxanthine ~ color.group, data = df_PCA_2023)
+summary(res.Violaxanthine)
+# post-hoc test HSD ## Tukey's HSD
+lm.emmGrid <- emmeans(res.Violaxanthine, pairwise ~ color.group)
+cld(lm.emmGrid[[1]], reversed = TRUE, Letters = letters)
+
+# Lutein 2023
+Lutein_fit <- lm(Lutein ~ color.group, data = df_PCA_2023)
+plot(Lutein_fit)
+# one-way ANOVA
+res.Lutein <- aov(Lutein ~ color.group, data = df_PCA_2023)
+summary(res.Lutein)
+# post-hoc test HSD ## Tukey's HSD
+lm.emmGrid <- emmeans(res.Lutein, pairwise ~ color.group)
+cld(lm.emmGrid[[1]], reversed = TRUE, Letters = letters)
+
+# Canthaxanthin 2023
+Canthaxanthin_fit <- lm(Canthaxanthine ~ color.group, data = df_PCA_2023)
+plot(Canthaxanthin_fit)
+# one-way ANOVA
+res.Canthaxanthine <- aov(Canthaxanthine ~ color.group, data = df_PCA_2023)
+summary(res.Canthaxanthine)
+# post-hoc test HSD ## Tukey's HSD
+lm.emmGrid <- emmeans(res.Canthaxanthine, pairwise ~ color.group)
+cld(lm.emmGrid[[1]], reversed = TRUE, Letters = letters)
+
+# Zeaxanthin 2023
+Zeaxanthin_fit <- lm(Zeaxanthine ~ color.group, data = df_PCA_2023)
+plot(Zeaxanthin_fit)
+# one-way ANOVA
+res.Zeaxanthin <- aov(Zeaxanthine ~ color.group, data = df_PCA_2023)
+summary(res.Zeaxanthin)
+# post-hoc test HSD ## Tukey's HSD
+lm.emmGrid <- emmeans(res.Zeaxanthin, pairwise ~ color.group)
+cld(lm.emmGrid[[1]], reversed = TRUE, Letters = letters)
+
+# Lycopene 2023
+Lycopene_fit <- lm(Lycopene ~ color.group, data = df_PCA_2023)
+plot(Lycopene_fit)
+# one-way ANOVA
+res.Lycopene <- aov(Lycopene ~ color.group, data = df_PCA_2023)
+summary(res.Lycopene)
+# post-hoc test HSD ## Tukey's HSD
+lm.emmGrid <- emmeans(res.Lycopene, pairwise ~ color.group)
+cld(lm.emmGrid[[1]], reversed = TRUE, Letters = letters)
+
+# bCarotene 2023
+bCarotene_fit <- lm(bCarotene ~ color.group, data = df_PCA_2023)
+plot(bCarotene_fit)
+# one-way ANOVA
+res.bCarotene <- aov(bCarotene ~ color.group, data = df_PCA_2023)
+summary(res.bCarotene)
+# post-hoc test HSD ## Tukey's HSD
+lm.emmGrid <- emmeans(res.bCarotene, pairwise ~ color.group)
+cld(lm.emmGrid[[1]], reversed = TRUE, Letters = letters)
+
+# TotCar_abs
+TotCar_abs_fit <- lm(TotCar_abs ~ color.group, data = df_PCA_2023)
+plot(TotCar_abs_fit)
+# one-way ANOVA
+res.TotCar_abs <- aov(TotCar_abs ~ color.group, data = df_PCA_2023)
+summary(res.TotCar_abs)
+# post-hoc test HSD ## Tukey's HSD
+lm.emmGrid <- emmeans(res.TotCar_abs, pairwise ~ color.group)
+cld(lm.emmGrid[[1]], reversed = TRUE, Letters = letters)
+
+# Peak.1 2023
+Peak.1_fit <- lm(Peak.1 ~ color.group, data = df_PCA_2023)
+plot(Peak.1_fit)
+# one-way ANOVA
+res.Peak.1 <- aov(Peak.1 ~ color.group, data = df_PCA_2023)
+summary(res.Peak.1)
+# post-hoc test HSD ## Tukey's HSD
+lm.emmGrid <- emmeans(res.Peak.1, pairwise ~ color.group)
+cld(lm.emmGrid[[1]], reversed = TRUE, Letters = letters)
+
+# Peak.2 2023
+Peak.2_fit <- lm(Peak.2 ~ color.group, data = df_PCA_2023)
+plot(Peak.2_fit)
+# one-way ANOVA
+res.Peak.2 <- aov(Peak.2 ~ color.group, data = df_PCA_2023)
+summary(res.Peak.2)
+# post-hoc test HSD ## Tukey's HSD
+lm.emmGrid <- emmeans(res.Peak.2, pairwise ~ color.group)
+cld(lm.emmGrid[[1]], reversed = TRUE, Letters = letters)
+
+# Peak.3 2023
+Peak.3_fit <- lm(Peak.3 ~ color.group, data = df_PCA_2023)
+plot(Peak.3_fit)
+# one-way ANOVA
+res.Peak.3 <- aov(Peak.3 ~ color.group, data = df_PCA_2023)
+summary(res.Peak.3)
+# post-hoc test HSD ## Tukey's HSD
+lm.emmGrid <- emmeans(res.Peak.3, pairwise ~ color.group)
+cld(lm.emmGrid[[1]], reversed = TRUE, Letters = letters)
+
+# Peak.4 2023
+Peak.4_fit <- lm(Peak.4 ~ color.group, data = df_PCA_2023)
+plot(Peak.4_fit)
+# one-way ANOVA
+res.Peak.4 <- aov(Peak.4 ~ color.group, data = df_PCA_2023)
+summary(res.Peak.4)
+# post-hoc test HSD ## Tukey's HSD
+lm.emmGrid <- emmeans(res.Peak.4, pairwise ~ color.group)
+cld(lm.emmGrid[[1]], reversed = TRUE, Letters = letters)
+
+# Peak.5 2023
+Peak.5_fit <- lm(Peak.5 ~ color.group, data = df_PCA_2023)
+plot(Peak.5_fit)
+# one-way ANOVA
+res.Peak.5 <- aov(Peak.5 ~ color.group, data = df_PCA_2023)
+summary(res.Peak.5)
+# post-hoc test HSD ## Tukey's HSD
+lm.emmGrid <- emmeans(res.Peak.5, pairwise ~ color.group)
+cld(lm.emmGrid[[1]], reversed = TRUE, Letters = letters)
+
+# TotCar_rel 2023
+TotCar_rel_fit <- lm(TotCar_rel ~ color.group, data = df_PCA_2023)
+plot(TotCar_rel_fit)
+# one-way ANOVA
+res.TotCar_rel <- aov(TotCar_rel ~ color.group, data = df_PCA_2023)
+summary(res.TotCar_rel)
+# post-hoc test HSD ## Tukey's HSD
+lm.emmGrid <- emmeans(res.TotCar_rel, pairwise ~ color.group)
+cld(lm.emmGrid[[1]], reversed = TRUE, Letters = letters)
+
+########### 2024 DATA
+
+# Violaxanthin 2024
+Violaxanthin_fit <- lm(Violaxanthine ~ color.group, data = df_PCA_2024)
+plot(C3S_fit)
+# one-way ANOVA
+res.Violaxanthin <- aov(Violaxanthine ~ color.group, data = df_PCA_2024)
+summary(res.Violaxanthin)
+# post-hoc test HSD ## Tukey's HSD
+lm.emmGrid <- emmeans(res.Violaxanthin, pairwise ~ color.group)
+cld(lm.emmGrid[[1]], reversed = TRUE, Letters = letters)
+
+# Lutein 2024
+Lutein_fit <- lm(Lutein ~ color.group, data = df_PCA_2024)
+plot(Lutein_fit)
+# one-way ANOVA
+res.Lutein <- aov(Lutein ~ color.group, data = df_PCA_2024)
+summary(res.Lutein)
+# post-hoc test HSD ## Tukey's HSD
+lm.emmGrid <- emmeans(res.Lutein, pairwise ~ color.group)
+cld(lm.emmGrid[[1]], reversed = TRUE, Letters = letters)
+
+# Canthaxanthin 2024
+Canthaxanthin_fit <- lm(Canthaxanthine ~ color.group, data = df_PCA_2024)
+plot(Canthaxanthin_fit)
+# one-way ANOVA
+res.Canthaxanthine <- aov(Canthaxanthine ~ color.group, data = df_PCA_2024)
+summary(res.Canthaxanthine)
+# post-hoc test HSD ## Tukey's HSD
+lm.emmGrid <- emmeans(res.Canthaxanthine, pairwise ~ color.group)
+cld(lm.emmGrid[[1]], reversed = TRUE, Letters = letters)
+
+# Zeaxanthin 2024
+Zeaxanthin_fit <- lm(Zeaxanthine ~ color.group, data = df_PCA_2024)
+plot(Zeaxanthin_fit)
+# one-way ANOVA
+res.Zeaxanthin <- aov(Zeaxanthine ~ color.group, data = df_PCA_2024)
+summary(res.Zeaxanthin)
+# post-hoc test HSD ## Tukey's HSD
+lm.emmGrid <- emmeans(res.Zeaxanthin, pairwise ~ color.group)
+cld(lm.emmGrid[[1]], reversed = TRUE, Letters = letters)
+
+# Lycopene 2024
+Lycopene_fit <- lm(Lycopene ~ color.group, data = df_PCA_2024)
+plot(Lycopene_fit)
+# one-way ANOVA
+res.Lycopene <- aov(Lycopene ~ color.group, data = df_PCA_2024)
+summary(res.Lycopene)
+# post-hoc test HSD ## Tukey's HSD
+lm.emmGrid <- emmeans(res.Lycopene, pairwise ~ color.group)
+cld(lm.emmGrid[[1]], reversed = TRUE, Letters = letters)
+
+# bCarotene 2024
+bCarotene_fit <- lm(bCarotene ~ color.group, data = df_PCA_2024)
+plot(bCarotene_fit)
+# one-way ANOVA
+res.bCarotene <- aov(bCarotene ~ color.group, data = df_PCA_2024)
+summary(res.bCarotene)
+# post-hoc test HSD ## Tukey's HSD
+lm.emmGrid <- emmeans(res.bCarotene, pairwise ~ color.group)
+cld(lm.emmGrid[[1]], reversed = TRUE, Letters = letters)
+
+# TotCar_abs 2024
+TotCar_abs_fit <- lm(TotCar_abs ~ color.group, data = df_PCA_2024)
+plot(TotCar_abs_fit)
+# one-way ANOVA
+res.TotCar_abs <- aov(TotCar_abs ~ color.group, data = df_PCA_2024)
+summary(res.TotCar_abs)
+# post-hoc test HSD ## Tukey's HSD
+lm.emmGrid <- emmeans(res.TotCar_abs, pairwise ~ color.group)
+cld(lm.emmGrid[[1]], reversed = TRUE, Letters = letters)
+
+# Peak.1 2024
+Peak.1_fit <- lm(Peak.1 ~ color.group, data = df_PCA_2024)
+plot(Peak.1_fit)
+# one-way ANOVA
+res.Peak.1 <- aov(Peak.1 ~ color.group, data = df_PCA_2024)
+summary(res.Peak.1)
+# post-hoc test HSD ## Tukey's HSD
+lm.emmGrid <- emmeans(res.Peak.1, pairwise ~ color.group)
+cld(lm.emmGrid[[1]], reversed = TRUE, Letters = letters)
+
+# Peak.2 2024
+Peak.2_fit <- lm(Peak.2 ~ color.group, data = df_PCA_2024)
+plot(Peak.2_fit)
+# one-way ANOVA
+res.Peak.2 <- aov(Peak.2 ~ color.group, data = df_PCA_2024)
+summary(res.Peak.2)
+# post-hoc test HSD ## Tukey's HSD
+lm.emmGrid <- emmeans(res.Peak.2, pairwise ~ color.group)
+cld(lm.emmGrid[[1]], reversed = TRUE, Letters = letters)
+
+# Peak.3 2024
+Peak.3_fit <- lm(Peak.3 ~ color.group, data = df_PCA_2024)
+plot(Peak.3_fit)
+# one-way ANOVA
+res.Peak.3 <- aov(Peak.3 ~ color.group, data = df_PCA_2024)
+summary(res.Peak.3)
+# post-hoc test HSD ## Tukey's HSD
+lm.emmGrid <- emmeans(res.Peak.3, pairwise ~ color.group)
+cld(lm.emmGrid[[1]], reversed = TRUE, Letters = letters)
+
+# Peak.4 2024
+Peak.4_fit <- lm(Peak.4 ~ color.group, data = df_PCA_2024)
+plot(Peak.4_fit)
+# one-way ANOVA
+res.Peak.4 <- aov(Peak.4 ~ color.group, data = df_PCA_2024)
+summary(res.Peak.4)
+# post-hoc test HSD ## Tukey's HSD
+lm.emmGrid <- emmeans(res.Peak.4, pairwise ~ color.group)
+cld(lm.emmGrid[[1]], reversed = TRUE, Letters = letters)
+
+# Peak.5 2024
+Peak.5_fit <- lm(Peak.5 ~ color.group, data = df_PCA_2024)
+plot(Peak.5_fit)
+# one-way ANOVA
+res.Peak.5 <- aov(Peak.5 ~ color.group, data = df_PCA_2024)
+summary(res.Peak.5)
+# post-hoc test HSD ## Tukey's HSD
+lm.emmGrid <- emmeans(res.Peak.5, pairwise ~ color.group)
+cld(lm.emmGrid[[1]], reversed = TRUE, Letters = letters)
+
+# TotCar_rel 2024
+TotCar_rel_fit <- lm(TotCar_rel ~ color.group, data = df_PCA_2024)
+plot(TotCar_rel_fit)
+# one-way ANOVA
+res.TotCar_rel <- aov(TotCar_rel ~ color.group, data = df_PCA_2024)
+summary(res.TotCar_rel)
+# post-hoc test HSD ## Tukey's HSD
+lm.emmGrid <- emmeans(res.TotCar_rel, pairwise ~ color.group)
+cld(lm.emmGrid[[1]], reversed = TRUE, Letters = letters)
+
+######## temp vvvvvv 
+# create temp df to rule out extreme outlier of Peak 2
+df_PCA_2023_temp <- df_PCA_2023
+
+df_PCA_2023_temp[26, "Peak.2"] <- NA
+
+# ANOVA for Peak 2
+# Peak.2 2023
+Peak.2_fit_temp <- lm(Peak.2 ~ color.group, data = df_PCA_2023_temp)
+plot(Peak.2_fit_temp)
+# one-way ANOVA
+res.Peak.2_temp <- aov(Peak.2 ~ color.group, data = df_PCA_2023_temp)
+summary(res.Peak.2_temp)
+# post-hoc test HSD ## Tukey's HSD
+lm.emmGrid <- emmeans(res.Peak.2_temp, pairwise ~ color.group)
+cld(lm.emmGrid[[1]], reversed = TRUE, Letters = letters)
+
+## Note: including or not the outlier does not change the significance of the results (i.e., no significant differences).
+######## temp ^^^^^^
+```
+
+
+**Fresh weight**
+
+```{r, echo=FALSE}
+############# 2023 DATA
+
+# Violaxanthin 2023
+VIO_fit <- lm(VIO ~ color.group, data = df_PCA_2023)
+plot(VIO_fit)
+# one-way ANOVA
+res.VIO <- aov(VIO ~ color.group, data = df_PCA_2023)
+summary(res.VIO)
+# post-hoc test HSD ## Tukey's HSD
+lm.emmGrid <- emmeans(res.VIO, pairwise ~ color.group)
+cld(lm.emmGrid[[1]], reversed = TRUE, Letters = letters)
+
+# Lutein 2023
+LUT_fit <- lm(LUT ~ color.group, data = df_PCA_2023)
+plot(LUT_fit)
+# one-way ANOVA
+res.LUT <- aov(LUT ~ color.group, data = df_PCA_2023)
+summary(res.LUT)
+# post-hoc test HSD ## Tukey's HSD
+lm.emmGrid <- emmeans(res.LUT, pairwise ~ color.group)
+cld(lm.emmGrid[[1]], reversed = TRUE, Letters = letters)
+
+# Canthaxanthin 2023
+CAN_fit <- lm(CAN ~ color.group, data = df_PCA_2023)
+plot(CAN_fit)
+# one-way ANOVA
+res.CAN <- aov(CAN ~ color.group, data = df_PCA_2023)
+summary(res.CAN)
+# post-hoc test HSD ## Tukey's HSD
+lm.emmGrid <- emmeans(res.CAN, pairwise ~ color.group)
+cld(lm.emmGrid[[1]], reversed = TRUE, Letters = letters)
+
+# Zeaxanthin 2023
+ZEA_fit <- lm(ZEA ~ color.group, data = df_PCA_2023)
+plot(ZEA_fit)
+# one-way ANOVA
+res.ZEA <- aov(ZEA ~ color.group, data = df_PCA_2023)
+summary(res.ZEA)
+# post-hoc test HSD ## Tukey's HSD
+lm.emmGrid <- emmeans(res.ZEA, pairwise ~ color.group)
+cld(lm.emmGrid[[1]], reversed = TRUE, Letters = letters)
+
+# Lycopene 2023
+LYC_fit <- lm(LYC ~ color.group, data = df_PCA_2023)
+plot(LYC_fit)
+# one-way ANOVA
+res.LYC <- aov(LYC ~ color.group, data = df_PCA_2023)
+summary(res.LYC)
+# post-hoc test HSD ## Tukey's HSD
+lm.emmGrid <- emmeans(res.LYC, pairwise ~ color.group)
+cld(lm.emmGrid[[1]], reversed = TRUE, Letters = letters)
+
+# bCarotene 2023
+BCAR_fit <- lm(BCAR ~ color.group, data = df_PCA_2023)
+plot(BCAR_fit)
+# one-way ANOVA
+res.BCAR <- aov(BCAR ~ color.group, data = df_PCA_2023)
+summary(res.BCAR)
+# post-hoc test HSD ## Tukey's HSD
+lm.emmGrid <- emmeans(res.BCAR, pairwise ~ color.group)
+cld(lm.emmGrid[[1]], reversed = TRUE, Letters = letters)
+
+# TotCar_abs
+TOTCAR_ABS_fit <- lm(TOTCAR_ABS ~ color.group, data = df_PCA_2023)
+plot(TOTCAR_ABS_fit)
+# one-way ANOVA
+res.TOTCAR_ABS <- aov(TOTCAR_ABS ~ color.group, data = df_PCA_2023)
+summary(res.TOTCAR_ABS)
+# post-hoc test HSD ## Tukey's HSD
+lm.emmGrid <- emmeans(res.TOTCAR_ABS, pairwise ~ color.group)
+cld(lm.emmGrid[[1]], reversed = TRUE, Letters = letters)
+
+############# 2024 DATA
+
+# Violaxanthin 2024
+VIO_fit <- lm(VIO ~ color.group, data = df_PCA_2024)
+plot(VIO_fit)
+# one-way ANOVA
+res.VIO <- aov(VIO ~ color.group, data = df_PCA_2024)
+summary(res.VIO)
+# post-hoc test HSD ## Tukey's HSD
+lm.emmGrid <- emmeans(res.VIO, pairwise ~ color.group)
+cld(lm.emmGrid[[1]], reversed = TRUE, Letters = letters)
+
+# Lutein 2024
+LUT_fit <- lm(LUT ~ color.group, data = df_PCA_2024)
+plot(LUT_fit)
+# one-way ANOVA
+res.LUT <- aov(LUT ~ color.group, data = df_PCA_2024)
+summary(res.LUT)
+# post-hoc test HSD ## Tukey's HSD
+lm.emmGrid <- emmeans(res.LUT, pairwise ~ color.group)
+cld(lm.emmGrid[[1]], reversed = TRUE, Letters = letters)
+
+# Canthaxanthin 2024
+CAN_fit <- lm(CAN ~ color.group, data = df_PCA_2024)
+plot(CAN_fit)
+# one-way ANOVA
+res.CAN <- aov(CAN ~ color.group, data = df_PCA_2024)
+summary(res.CAN)
+# post-hoc test HSD ## Tukey's HSD
+lm.emmGrid <- emmeans(res.CAN, pairwise ~ color.group)
+cld(lm.emmGrid[[1]], reversed = TRUE, Letters = letters)
+
+# Zeaxanthin 2024
+ZEA_fit <- lm(ZEA ~ color.group, data = df_PCA_2024)
+plot(ZEA_fit)
+# one-way ANOVA
+res.ZEA <- aov(ZEA ~ color.group, data = df_PCA_2024)
+summary(res.ZEA)
+# post-hoc test HSD ## Tukey's HSD
+lm.emmGrid <- emmeans(res.ZEA, pairwise ~ color.group)
+cld(lm.emmGrid[[1]], reversed = TRUE, Letters = letters)
+
+# Lycopene 2024
+LYC_fit <- lm(LYC ~ color.group, data = df_PCA_2024)
+plot(LYC_fit)
+# one-way ANOVA
+res.LYC <- aov(LYC ~ color.group, data = df_PCA_2024)
+summary(res.LYC)
+# post-hoc test HSD ## Tukey's HSD
+lm.emmGrid <- emmeans(res.LYC, pairwise ~ color.group)
+cld(lm.emmGrid[[1]], reversed = TRUE, Letters = letters)
+
+# bCarotene 2024
+BCAR_fit <- lm(BCAR ~ color.group, data = df_PCA_2024)
+plot(BCAR_fit)
+# one-way ANOVA
+res.BCAR <- aov(BCAR ~ color.group, data = df_PCA_2024)
+summary(res.BCAR)
+# post-hoc test HSD ## Tukey's HSD
+lm.emmGrid <- emmeans(res.BCAR, pairwise ~ color.group)
+cld(lm.emmGrid[[1]], reversed = TRUE, Letters = letters)
+
+# TotCar_abs 2024
+TOTCAR_ABS_fit <- lm(TOTCAR_ABS ~ color.group, data = df_PCA_2024)
+plot(TOTCAR_ABS_fit)
+# one-way ANOVA
+res.TOTCAR_ABS <- aov(TOTCAR_ABS ~ color.group, data = df_PCA_2024)
+summary(res.TOTCAR_ABS)
+# post-hoc test HSD ## Tukey's HSD
+lm.emmGrid <- emmeans(res.TOTCAR_ABS, pairwise ~ color.group)
+cld(lm.emmGrid[[1]], reversed = TRUE, Letters = letters)
+```
+
+
+**5. Correlation analyses all parameters**
+
+```{r, echo=FALSE}
+# 2023 #######################################################################################################
+
+# rename variables
+mat_PCA_2023 <- mat_PCA_2023 %>% dplyr::rename(`L*` = L_fresh, 
+                                   `a*` = a_fresh,
+                                   `b*` = b_fresh,
+                                   `a*/b*` = ab_fresh,
+                                   `hue` = hue_fresh,
+                                   `Chroma` = C_fresh,
+                                   `TotPhen` = totphen,
+                                   `SSC` = SSC_avg,
+                                   `pH` = pHi_avg,
+                                   `TA` = TA_avg,
+                                   `C3S` = C3S_status,
+                                   `C3G` = C3GLU_status,
+                                   `C3R` = C3R_status,
+                                   `TotAnt` = TotAnt,
+                                   `C3GR` = C3_2G_GLU_status,
+                                   `Peak1` = Peak.1,
+                                   `Peak2` = Peak.2,
+                                   `Peak3` = Peak.3,
+                                   `Peak4` = Peak.4,
+                                   `Peak5` = Peak.5,
+                                   `TotCar_Rel` = TotCar_rel,
+                                   `TotCar_Abs` = TOTCAR_ABS)
+                                   
+
+# drop variables we don't care about (total anthocyanins pH diff, C3GAL_status, carotenoids dry weight)
+mat_PCA_2023_clean <- mat_PCA_2023[, -c(7,8,14,19:25)]
+
+# round decimals of carotenoids
+library(dplyr)
+# example; df <- df %>% mutate(across((ncol(df)-5):ncol(df), ~ round(.x, 4)))
+
+mat_PCA_2023_clean_rounded <- mat_PCA_2023_clean %>% mutate(across((ncol(mat_PCA_2023_clean)-7):ncol(mat_PCA_2023_clean), ~ round(.x, 4)))
+
+# reorder columns
+# df <- df[, c(3, 1, 2)]
+mat_PCA_2023_clean_rounded_reordered <- mat_PCA_2023_clean_rounded[, c(1:6, 9,10,8, 7, 12,13,11,15,14, 24,27,23,26,22,25,28, 16:21)]
+
+# visualize pairs
+pairs(mat_PCA_2023_clean_rounded_reordered, pch = 18, col = "steelblue")
+
+# generate pairs plots
+ggpairs(mat_PCA_2023_clean_rounded_reordered)
+
+# compute corr matrix
+M_2023<-cor(mat_PCA_2023_clean_rounded_reordered, use = "complete.obs")
+head(round(M_2023,2))
+
+# compute p-value of correlations
+cor.mtest <- function(mat, ...) {
+  mat <- as.matrix(mat)
+  n <- ncol(mat)
+  p.mat<- matrix(NA, n, n)
+  diag(p.mat) <- 0
+  for (i in 1:(n - 1)) {
+    for (j in (i + 1):n) {
+      tmp <- cor.test(mat[, i], mat[, j], ...)
+      p.mat[i, j] <- p.mat[j, i] <- tmp$p.value
+    }
+  }
+  colnames(p.mat) <- rownames(p.mat) <- colnames(mat)
+  p.mat
+}
+
+# matrix of the p-value of the correlation
+p.mat_2023 <- cor.mtest(mat_PCA_2023_clean_rounded_reordered)
+head(p.mat_2023[, 1:5])
+
+# FDR corrections
+# NOTE: fdr_corr runs the stats, only produces numbers (no tables, no plots)
+fdr_corr <- function(mat) {
+  mat <- as.matrix(mat)
+  #mat <- mat[complete.cases(mat), ]   # same rows for r and p = drops any row that has an NA in any column of matrix
+  #M <- cor(mat)
+  M <- cor(mat, use = "pairwise.complete.obs")   # use all samples available for any two variables 
+  pairs <- which(lower.tri(M), arr.ind = TRUE)   # each correlation once
+
+  tests <- lapply(seq_len(nrow(pairs)), function(k)
+    cor.test(mat[, pairs[k, 1]], mat[, pairs[k, 2]]))
+
+  res <- data.frame(
+    var1    = colnames(M)[pairs[, 2]],
+    var2    = colnames(M)[pairs[, 1]],
+    r       = M[pairs],
+    ci_low  = sapply(tests, function(x) x$conf.int[1]),
+    ci_high = sapply(tests, function(x) x$conf.int[2]),
+    p       = sapply(tests, function(x) x$p.value),
+    n       = sapply(tests, function(x) unname(x$parameter) + 2)
+  )
+  res$q <- p.adjust(res$p, method = "BH")
+
+  Q <- matrix(0, ncol(M), ncol(M), dimnames = dimnames(M))
+  Q[pairs] <- res$q
+  Q[pairs[, 2:1]] <- res$q
+
+  list(M = M, Q = Q, table = res, n = nrow(mat))
+}
+
+library(corrplot)
+
+mycol <- colorRampPalette(c("#313695", "#4575B4", "#74ADD1", "#ABD9E9", "#E0F3F8", "#FFFFBF", "#FEE090", "#FDAE61",
+                            "#F46D43",  "#D73027","#A50026"))
+
+                                     
+# test out function for keeping size of matrix plots constant
+# NOTE: it doesn't work for size, but it makes creating the matrices and plots faster!
+# NOTE: plot_corr_fixed calls fdr_corr to get the numbers and produces csv, plots
+plot_corr_fixed <- function(mat, file, cell_in = 0.75, tl_cex = 1.9,
+                            num_cex = 1.6, cl_cex = 1.9, res = 300) {
+
+  # cell_in = cell size in inches
+  # tl_cex = size of variable names
+  # num_cex = size of corr coeff
+  # cl_cex = size of color legend no.
+  
+  f <- fdr_corr(mat)
+  M <- f$M
+  p <- f$Q
+  write.csv(f$table, sub("\\.png$", "_FDR.csv", file), row.names = FALSE)
+
+  # measure the longest label so the label space is added to the device size
+  pdf(NULL)
+  lab_in <- max(strwidth(colnames(M), units = "inches", cex = tl_cex))
+  dev.off()
+
+  n <- ncol(M)
+  w <- n * cell_in * 1.15 + lab_in + 0.8   # legend width now scales with n
+  h <- n * cell_in + lab_in + 0.6
+
+  png(file, width = w, height = h, units = "in", res = res)
+  corrplot(M, method = "circle", type = "lower", col = mycol(10),
+           diag = FALSE,
+           addCoef.col = "black", number.cex = num_cex,
+           tl.col = "black", tl.srt = 90, tl.cex = tl_cex,
+           cl.cex = cl_cex,
+           p.mat = p, sig.level = 0.05,
+           mar = c(0, 0, 0, 0))
+  dev.off()
+}
+
+# create matrices by parameters 2023 -----------------------------------------------------------------------------#
+
+#1 color VS all quality parameters VS anthocyanins
+mat_color_quality_anthoc_2023 <- mat_PCA_2023_clean_rounded_reordered[, c(1:15)]
+plot_corr_fixed(mat_color_quality_anthoc_2023, "color_quality_anthoc_2023_FDR_pairwise_deletion.png")
+
+#2 color VS carotenoids  
+mat_color_carot_2023 <- mat_PCA_2023_clean_rounded_reordered[, c(1:6, 16:28)]
+plot_corr_fixed(mat_color_carot_2023, "color_carot_2023_FDR_pairwise_deletion.png")
+
+# n check
+f1 <- fdr_corr(mat_color_quality_anthoc_2023)
+f2 <- fdr_corr(mat_color_carot_2023)  
+c(f1$n, f2$n)                          
+
+# which variables have NAs
+colSums(is.na(mat_PCA_2023_clean_rounded_reordered))   
+
+  
+# 2024 #######################################################################################################
+
+# rename variables
+mat_PCA_2024 <- mat_PCA_2024 %>% dplyr::rename(`L*` = L_fresh, 
+                                   `a*` = a_fresh,
+                                   `b*` = b_fresh,
+                                   `a*/b*` = ab_fresh,
+                                   `hue` = hue_fresh,
+                                   `Chroma` = C_fresh,
+                                   `TotPhen` = totphen,
+                                   `SSC` = SSC_avg,
+                                   `pH` = pHi_avg,
+                                   `TA` = TA_avg,
+                                   `C3S` = C3S_status,
+                                   `C3G` = C3GLU_status,
+                                   `C3R` = C3R_status,
+                                   `TotAnt` = TotAnt,
+                                   `C3GR` = C3_2G_GLU_status,
+                                   `Peak1` = Peak.1,
+                                   `Peak2` = Peak.2,
+                                   `Peak3` = Peak.3,
+                                   `Peak4` = Peak.4,
+                                   `Peak5` = Peak.5,
+                                   `TotCar_Rel` = TotCar_rel,
+                                   `TotCar_Abs` = TOTCAR_ABS)
+
+# drop variables we don't care about (total anthocyanins pH diff, C3GAL_status, carotenoids dry weight)
+mat_PCA_2024_clean <- mat_PCA_2024[, -c(7,8,14,19:25)]
+
+# round decimals of carotenoids
+mat_PCA_2024_clean_rounded <- mat_PCA_2024_clean %>% mutate(across((ncol(mat_PCA_2024_clean)-7):ncol(mat_PCA_2024_clean), ~ round(.x, 4)))
+
+# reorder columns
+# df <- df[, c(3, 1, 2)]
+mat_PCA_2024_clean_rounded_reordered <- mat_PCA_2024_clean_rounded[, c(1:6, 9,10,8, 7, 12,13,11,15,14, 24,27,23,26,22,25,28, 16:21)]
+
+# visualize pairs
+pairs(mat_PCA_2024_clean_rounded_reordered, pch = 18, col = "steelblue")
+
+# generate pairs plots
+ggpairs(mat_PCA_2024_clean_rounded_reordered)
+
+# compute corr matrix
+M_2024<-cor(mat_PCA_2024_clean_rounded_reordered, use = "complete.obs")
+head(round(M_2024,2))
+
+# matrix of the p-value of the correlation
+p.mat_2024 <- cor.mtest(mat_PCA_2024_clean_rounded_reordered)
+head(p.mat_2024[, 1:5])
+
+library(corrplot)
+
+# create matrices by parameters 2024 -----------------------------------------------------------------------------#
+
+#1 color VS all quality parameters VS anthocyanins
+mat_color_quality_anthoc_2024 <- mat_PCA_2024_clean_rounded_reordered[, c(1:15)]
+plot_corr_fixed(mat_color_quality_anthoc_2024, "color_quality_anthoc_2024_FDR_pairwise_deletion.png")
+
+#2 color VS carotenoids  
+mat_color_carot_2024 <- mat_PCA_2024_clean_rounded_reordered[, c(1:6, 16:28)]
+plot_corr_fixed(mat_color_carot_2024, "color_carot_2024_FDR_pairwise_deletion.png")
+```
+
+
+
+
+
+
