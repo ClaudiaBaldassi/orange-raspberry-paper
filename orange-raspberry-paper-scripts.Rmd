@@ -37,7 +37,8 @@ color.fresh.fruit_2 <- color.fresh.fruit[-c(55),]
 df_color_fresh <- color.fresh.fruit_2 %>% 
   mutate(ab = a/b) %>%
   group_by(year, genoytpe.ID, genotype.name) %>%
-  summarize(L_fresh = mean(L), a_fresh = mean(a), b_fresh = mean(b), ab_fresh = mean(ab), hue_fresh = mean(hue), C_fresh = mean(Chroma),             L_sd_fresh = sd(L), a_sd_fresh = sd(a), b_sd_fresh = sd(b), ab_sd_fresh = sd(ab), hue_sd_fresh = sd(hue), C_sd_fresh = sd(Chroma),
+  summarize(L_fresh = mean(L), a_fresh = mean(a), b_fresh = mean(b), ab_fresh = mean(ab), hue_fresh = mean(hue), C_fresh = mean(Chroma),             
+            L_sd_fresh = sd(L), a_sd_fresh = sd(a), b_sd_fresh = sd(b), ab_sd_fresh = sd(ab), hue_sd_fresh = sd(hue), C_sd_fresh = sd(Chroma),
             L_rsd_fresh = sd(L)/mean(L)*100, a_rsd_fresh = sd(a)/mean(a)*100, b_rsd_fresh = sd(b)/mean(b)*100, 
             ab_rsd_fresh = sd(ab)/mean(ab)*100, hue_rsd_fresh = sd(hue)/mean(hue), C_rsd_fresh = sd(Chroma)/mean(Chroma)*100)
 #View(df_color_fresh)
